@@ -1,4 +1,4 @@
-FROM python:3.13-slim AS builder
+FROM public.ecr.aws/docker/library/python:3.13-slim AS builder
 
 WORKDIR /app
 
@@ -22,7 +22,7 @@ COPY alembic/ alembic/
 COPY alembic.ini ./
 COPY img/ img/
 
-FROM python:3.13-slim AS runner
+FROM public.ecr.aws/docker/library/python:3.13-slim AS runner
 
 WORKDIR /app
 
