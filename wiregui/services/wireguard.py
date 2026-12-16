@@ -63,6 +63,17 @@ async def _interface_addresses(iface: str) -> set[str]:
     }
 
 
+async def interface_address_status(iface: str | None = None) -> dict[str, bool]:
+    """Map each expected server address to whether it is currently on the interface.
+
+    A missing address breaks routing to every peer while handshakes keep succeeding, so
+    `wg show` alone cannot reveal it; the Diagnostics page surfaces this instead.
+    """
+    settings = get_settings()
+    present = await _interface_addresses(iface or settings.wg_interface)
+    return {addr: addr in present for addr in _server_addresses(settings)}
+
+
 async def ensure_interface(iface: str | None = None) -> None:
     """Ensure the interface exists, carries the server addresses and is up.
 

@@ -9,6 +9,7 @@ from wiregui.models.connectivity_check import ConnectivityCheck
 from wiregui.models.device import Device
 from wiregui.pages.layout import layout
 from wiregui.services import notifications
+from wiregui.services.wireguard import interface_address_status
 
 
 def _guard():
@@ -73,6 +74,18 @@ async def diagnostics_page():
 
                 ui.label("Endpoint:").classes("text-bold")
                 ui.label(f"{settings.wg_endpoint_host}:{settings.wg_endpoint_port}")
+
+                if settings.wg_enabled:
+                    ui.label("Server Addresses:").classes("text-bold")
+                    with ui.column().classes("gap-0"):
+                        for addr, ok in (await interface_address_status()).items():
+                            with ui.row().classes("items-center gap-1"):
+                                ui.icon("check_circle" if ok else "error").classes(
+                                    "text-positive" if ok else "text-negative"
+                                )
+                                ui.label(addr if ok else f"{addr} — missing, peers unreachable").classes(
+                                    "" if ok else "text-negative"
+                                )
 
         # --- Active Peers ---
         with ui.card().classes("w-full q-mt-md"):

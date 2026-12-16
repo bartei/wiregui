@@ -9,6 +9,7 @@ from loguru import logger
 from wiregui.services.wireguard import (
     _server_addresses,
     ensure_interface,
+    interface_address_status,
     set_private_key,
     set_listen_port,
     configure_interface,
@@ -118,6 +119,41 @@ async def test_ensure_interface_restores_removed_address(mock_run, mock_settings
     assert any("Restoring missing address 10.60.1.1/24" in str(m) for m in warnings)
     # Only the missing address warns, not the one still present.
     assert not any("fd00::1/106" in str(m) for m in warnings)
+
+
+# ========== interface_address_status ==========
+
+
+@patch("wiregui.services.wireguard.get_settings")
+@patch("wiregui.services.wireguard._run", new_callable=AsyncMock)
+async def test_interface_address_status_flags_missing_address(mock_run, mock_settings):
+    """Diagnostics must show the stripped IPv4 address as missing (2026-08-19 incident)."""
+    _mock_wg_settings(mock_settings)
+    mock_run.return_value = _addr_json("fd00::1/106")
+
+    status = await interface_address_status()
+
+    assert status == {"10.60.1.1/24": False, "fd00::1/106": True}
+    mock_run.assert_awaited_once_with(["ip", "-json", "address", "show", "dev", "wg-test"])
+
+
+@patch("wiregui.services.wireguard.get_settings")
+@patch("wiregui.services.wireguard._run", new_callable=AsyncMock)
+async def test_interface_address_status_all_present(mock_run, mock_settings):
+    _mock_wg_settings(mock_settings)
+    mock_run.return_value = _addr_json("10.60.1.1/24", "fd00::1/106", "fe80::1/64")
+
+    assert await interface_address_status() == {"10.60.1.1/24": True, "fd00::1/106": True}
+
+
+@patch("wiregui.services.wireguard.get_settings")
+@patch("wiregui.services.wireguard._run", new_callable=AsyncMock)
+async def test_interface_address_status_missing_interface(mock_run, mock_settings):
+    """No interface at all reports every address as missing rather than raising."""
+    _mock_wg_settings(mock_settings)
+    mock_run.side_effect = RuntimeError("Device \"wg-test\" does not exist.")
+
+    assert await interface_address_status() == {"10.60.1.1/24": False, "fd00::1/106": False}
 
 
 # ========== _server_addresses ==========
