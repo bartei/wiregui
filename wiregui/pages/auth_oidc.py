@@ -6,14 +6,43 @@ from nicegui import app, ui
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-from wiregui.auth.oidc import get_client, get_provider_config
+from wiregui.auth.oidc import (
+    OIDCLoginRejected,
+    bind_claim,
+    email_from_claims,
+    get_client,
+    get_provider_config,
+    resolve_user,
+)
 from wiregui.config import get_settings
 from wiregui.db import async_session
-from wiregui.models.oidc_connection import OIDCConnection
-from wiregui.models.user import User
 from wiregui.utils.time import utcnow
 
-from sqlmodel import select
+
+async def _collect_claims(client, token: dict, provider_id: str, needed: tuple[str, ...]) -> dict:
+    """Merge the user's claims from the ID token, the parsed userinfo and, if a claim we
+    need is still missing, the userinfo endpoint."""
+    claims: dict = {}
+    id_token = token.get("id_token")
+    if id_token:
+        try:
+            import jwt as pyjwt
+            # No signature check: authlib already verified the ID token during the exchange.
+            claims.update(pyjwt.decode(id_token, options={"verify_signature": False}))
+        except Exception as e:
+            logger.debug("OIDC: failed to decode ID token: {}", e)
+    claims.update(token.get("userinfo") or {})
+
+    if any(not claims.get(c) for c in needed):
+        try:
+            claims = {**claims, **(await client.userinfo(token=token))}
+        except Exception as e:
+            logger.debug("OIDC userinfo endpoint failed for {}: {}", provider_id, e)
+
+    if not email_from_claims(claims):
+        logger.debug("OIDC provider {} returned no email. Token keys: {}, claims: {}",
+                     provider_id, list(token.keys()), sorted(claims))
+    return claims
 
 
 @app.get("/auth/oidc/{provider_id}")
@@ -45,62 +74,18 @@ async def oidc_callback(provider_id: str, request: Request):
         logger.error("OIDC token exchange failed for {}: {}", provider_id, e)
         return RedirectResponse(url="/login")
 
-    # Extract user info: try userinfo from token, then userinfo endpoint, then ID token claims
-    userinfo = token.get("userinfo")
-    if not userinfo:
-        try:
-            userinfo = await client.userinfo(token=token)
-        except Exception as e:
-            logger.debug("OIDC userinfo endpoint failed for {}: {}", provider_id, e)
-            userinfo = None
-
-    # Fallback: decode the ID token for claims
-    if not userinfo or not userinfo.get("email"):
-        id_token = token.get("id_token")
-        if id_token:
-            try:
-                import jwt as pyjwt
-                # Decode without verification — we already verified during token exchange
-                claims = pyjwt.decode(id_token, options={"verify_signature": False})
-                userinfo = userinfo or {}
-                if not userinfo.get("email"):
-                    userinfo["email"] = claims.get("email")
-                if not userinfo.get("sub"):
-                    userinfo["sub"] = claims.get("sub")
-                logger.debug("OIDC: extracted claims from ID token: {}", claims)
-            except Exception as e:
-                logger.debug("OIDC: failed to decode ID token: {}", e)
-
-    email = (userinfo or {}).get("email")
-    # Fallback: if sub looks like an email, use it
-    if not email:
-        sub = (userinfo or {}).get("sub", "")
-        if "@" in sub:
-            email = sub
-            logger.debug("OIDC: using sub as email: {}", email)
-    if not email:
-        logger.error("OIDC provider {} did not return email. Token keys: {}, userinfo: {}",
-                      provider_id, list(token.keys()), userinfo)
-        return RedirectResponse(url="/login")
-
     provider_config = await get_provider_config(provider_id)
-    auto_create = provider_config.get("auto_create_users", False) if provider_config else False
+    claim = bind_claim(provider_config)
+    claims = await _collect_claims(client, token, provider_id, needed=("email", claim))
 
     async with async_session() as session:
-        # Find or create user
-        result = await session.execute(select(User).where(User.email == email))
-        user = result.scalar_one_or_none()
+        try:
+            user, conn = await resolve_user(session, provider_id, provider_config, claims)
+        except OIDCLoginRejected as e:
+            logger.warning("OIDC login rejected: {}", e)
+            return RedirectResponse(url="/login")
 
-        if user is None:
-            if not auto_create:
-                logger.warning("OIDC: user {} not found and auto-create disabled for {}", email, provider_id)
-                return RedirectResponse(url="/login")
-
-            user = User(email=email, role="unprivileged")
-            session.add(user)
-            await session.flush()
-            logger.info("OIDC: auto-created user {} via {}", email, provider_id)
-
+        email = user.email
         if user.disabled_at is not None:
             logger.warning("OIDC: disabled user {} attempted login via {}", email, provider_id)
             return RedirectResponse(url="/login")
@@ -110,29 +95,11 @@ async def oidc_callback(provider_id: str, request: Request):
         user.last_signed_in_method = f"oidc:{provider_id}"
         session.add(user)
 
-        # Store/update OIDC connection with refresh token
-        refresh_token = token.get("refresh_token")
-        existing_conn = (await session.execute(
-            select(OIDCConnection).where(
-                OIDCConnection.user_id == user.id,
-                OIDCConnection.provider == provider_id,
-            )
-        )).scalar_one_or_none()
-
-        if existing_conn:
-            existing_conn.refresh_token = refresh_token
-            existing_conn.refreshed_at = utcnow()
-            existing_conn.refresh_response = dict(token)
-            session.add(existing_conn)
-        else:
-            conn = OIDCConnection(
-                provider=provider_id,
-                refresh_token=refresh_token,
-                refresh_response=dict(token),
-                refreshed_at=utcnow(),
-                user_id=user.id,
-            )
-            session.add(conn)
+        # Store the refresh token on the connection resolve_user found or created
+        conn.refresh_token = token.get("refresh_token")
+        conn.refresh_response = dict(token)
+        conn.refreshed_at = utcnow()
+        session.add(conn)
 
         await session.commit()
 

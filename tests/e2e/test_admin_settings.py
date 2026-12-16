@@ -192,6 +192,34 @@ async def test_add_oidc_provider(page: Page, test_user: User):
         assert provider is not None
         assert provider["label"] == "E2E Test IdP"
         assert provider["client_id"] == "test-client-id"
+        assert provider["bind_claim"] == "email", "email stays the default binding (issue #10)"
+
+
+async def test_add_oidc_provider_bound_by_sub(page: Page, test_user: User):
+    """Issue #10: an OIDC provider can bind users by `sub` instead of email."""
+    await _go_to_settings(page)
+
+    await page.get_by_role("button", name="Add OIDC Provider").click()
+    await expect(page.get_by_text("OIDC Provider", exact=True)).to_be_visible(timeout=5_000)
+
+    await page.locator(".q-dialog input[aria-label='Config ID']").fill("e2e-sub-oidc")
+    await page.locator(".q-dialog input[aria-label='Label']").fill("E2E Sub IdP")
+    await page.locator(".q-dialog input[aria-label='Client ID']").fill("test-client-id")
+    await page.locator(".q-dialog input[aria-label='Client Secret']").fill("test-client-secret")
+    await page.locator(".q-dialog input[aria-label='Discovery Document URI']").fill("https://idp.test/.well-known/openid-configuration")
+    await page.locator(".q-dialog label:has-text('Bind users by claim')").click()
+    await page.get_by_role("option", name="sub", exact=True).click()
+
+    await page.locator(".q-dialog").get_by_role("button", name="Save").click()
+    await expect(page.get_by_text("OIDC provider 'E2E Sub IdP' saved")).to_be_visible(timeout=5_000)
+
+    row = page.locator("tr", has_text="e2e-sub-oidc")
+    await expect(row.get_by_role("cell", name="sub", exact=True)).to_be_visible(timeout=5_000)
+
+    async with async_session() as session:
+        c = (await session.execute(select(Configuration).limit(1))).scalar_one()
+        provider = next(p for p in c.openid_connect_providers if p["id"] == "e2e-sub-oidc")
+        assert provider["bind_claim"] == "sub"
 
 
 async def test_delete_oidc_provider(page: Page, test_user: User):

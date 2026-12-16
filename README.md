@@ -130,6 +130,19 @@ WG_IDP_CONFIG_FILE=/etc/wiregui/idps.yaml uv run python -m wiregui.main
 
 See `tests/e2e/test_idp_seed.py` for the YAML format and seeding behavior.
 
+### OIDC user binding
+
+By default an OIDC login is matched to a WireGUI user by `email`, so a user who changes their email at the IdP gets a new account. Set `bind_claim` on a provider (or "Bind users by claim" in Admin → Settings) to match by a stable claim instead, typically `sub`:
+
+```yaml
+openid_connect_providers:
+  - id: keycloak
+    bind_claim: sub   # email (default), sub, preferred_username, or any claim name
+    # ...
+```
+
+With a non-email claim, the account's email follows the IdP on each login (unless another user already has that email). Switching an existing provider to `sub` is safe: each user's first login afterwards links their account by email, and from then on the `sub` is what counts.
+
 ## License
 
 Copyright 2026 Stefano Bertelli / Provvedo

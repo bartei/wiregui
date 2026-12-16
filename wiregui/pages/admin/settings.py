@@ -6,7 +6,7 @@ from loguru import logger
 from nicegui import app, ui
 from sqlmodel import select
 
-from wiregui.auth.oidc import unregister_provider
+from wiregui.auth.oidc import DEFAULT_BIND_CLAIM, bind_claim, unregister_provider
 from wiregui.config import get_settings
 from wiregui.db import async_session
 from wiregui.models.configuration import Configuration
@@ -92,6 +92,7 @@ async def settings_page():
             "client_secret": oidc_client_secret.value.strip(),
             "discovery_document_uri": oidc_discovery.value.strip(),
             "auto_create_users": oidc_auto_create.value,
+            "bind_claim": (oidc_bind_claim.value or DEFAULT_BIND_CLAIM).strip(),
         }
         if not all([provider["id"], provider["label"], provider["client_id"],
                      provider["client_secret"], provider["discovery_document_uri"]]):
@@ -137,6 +138,7 @@ async def settings_page():
                 "client_id": p.get("client_id", ""),
                 "discovery": p.get("discovery_document_uri", "")[:50] + "...",
                 "auto_create": "Yes" if p.get("auto_create_users") else "No",
+                "bind_claim": bind_claim(p),
             }
             for p in providers
         ]
@@ -217,6 +219,7 @@ async def settings_page():
                 {"name": "label", "label": "Label", "field": "label", "align": "left"},
                 {"name": "client_id", "label": "Client ID", "field": "client_id", "align": "left"},
                 {"name": "discovery", "label": "Discovery URI", "field": "discovery", "align": "left"},
+                {"name": "bind_claim", "label": "Bind users by", "field": "bind_claim", "align": "left"},
                 {"name": "auto_create", "label": "Auto-create", "field": "auto_create", "align": "center"},
                 {"name": "actions", "label": "", "field": "id", "align": "center"},
             ]
@@ -327,6 +330,16 @@ async def settings_page():
             oidc_client_id = ui.input("Client ID").props("outlined dense").classes("w-full")
             oidc_client_secret = ui.input("Client Secret", password=True, password_toggle_button=True).props("outlined dense").classes("w-full")
             oidc_discovery = ui.input("Discovery Document URI", placeholder="https://accounts.google.com/.well-known/openid-configuration").props("outlined dense").classes("w-full")
+            oidc_bind_claim = ui.select(
+                ["email", "sub", "preferred_username"],
+                value=DEFAULT_BIND_CLAIM,
+                label="Bind users by claim",
+                new_value_mode="add-unique",
+            ).props("outlined dense").classes("w-full")
+            ui.label(
+                "Claim that identifies a user across logins. 'sub' stays the same when a user "
+                "changes their email at the IdP; type any other claim name to use it."
+            ).classes("text-caption text-grey")
             oidc_auto_create = ui.switch("Auto-create users", value=False)
 
             with ui.row().classes("w-full justify-end q-mt-sm"):
