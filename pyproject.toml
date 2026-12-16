@@ -76,7 +76,7 @@ constraint-dependencies = [
     "click>=8.3.3",
     "GitPython>=3.1.55",
     "joserfc>=1.6.8",
-    "pyasn1>=0.6.4",
+    "pyasn1>=0.6.5",
     "python-engineio>=4.13.2",
     "python-socketio>=5.16.2",
 ]
