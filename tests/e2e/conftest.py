@@ -3,6 +3,7 @@
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -57,56 +58,110 @@ async def _cleanup_test_user():
 # ---------------------------------------------------------------------------
 
 
-_NFT_STUB = """#!/bin/sh
-# E2E stand-in for nft: serves canned output for commands a test has staged in
-# $NFT_FIXTURES (file name = arguments joined by '_'), otherwise defers to the real nft.
-key=$(printf '%s' "$*" | tr ' ' '_')
-if [ -f "$NFT_FIXTURES/$key.out" ]; then cat "$NFT_FIXTURES/$key.out"; exit 0; fi
-if [ -f "$NFT_FIXTURES/$key.err" ]; then cat "$NFT_FIXTURES/$key.err" >&2; exit 1; fi
-if [ -n "$NFT_REAL" ]; then exec "$NFT_REAL" "$@"; fi
-echo "nft: command not found" >&2
-exit 127
+_CMD_STUB = """#!/bin/sh
+# E2E stand-in for a system command (nft, ip, wg): serves canned output a test staged in
+# $STUB_FIXTURES as <command>_<args joined by '_'>.out (or .err, to fail with that message).
+# Anything not staged goes to the real command on $STUB_REAL_PATH, or, with
+# STUB_DEFAULT_OK=1, succeeds with no output (for an instance with no real WireGuard).
+name=$(basename "$0")
+echo "$name $*" >> "$STUB_FIXTURES/calls.log"
+key="${name}_$(printf '%s' "$*" | tr ' /' '__')"
+if [ -f "$STUB_FIXTURES/$key.out" ]; then cat "$STUB_FIXTURES/$key.out"; exit 0; fi
+if [ -f "$STUB_FIXTURES/$key.err" ]; then cat "$STUB_FIXTURES/$key.err" >&2; exit 1; fi
+if [ "$STUB_DEFAULT_OK" = "1" ]; then exit 0; fi
+PATH="$STUB_REAL_PATH" exec "$name" "$@"
 """
 
 
-class NftStub:
-    """Stage canned `nft` responses for the app under test (see _NFT_STUB)."""
+class CommandStub:
+    """Stage canned responses of one stubbed command for an app under test (see _CMD_STUB)."""
 
-    def __init__(self, fixtures_dir):
+    def __init__(self, fixtures_dir: Path, program: str):
         self.dir = fixtures_dir
+        self.program = program
 
-    def _path(self, cmd: str, ext: str):
-        return self.dir / f"{cmd.replace(' ', '_')}.{ext}"
+    def _path(self, args: str, ext: str) -> Path:
+        key = args.replace(" ", "_").replace("/", "_")
+        return self.dir / f"{self.program}_{key}.{ext}"
 
-    def set_output(self, cmd: str, output: str) -> None:
-        self._path(cmd, "out").write_text(output)
+    def set_output(self, args: str, output: str) -> None:
+        self._path(args, "out").write_text(output)
 
-    def set_error(self, cmd: str, message: str) -> None:
-        self._path(cmd, "err").write_text(message)
+    def set_error(self, args: str, message: str) -> None:
+        self._path(args, "err").write_text(message)
 
     def clear(self) -> None:
-        for f in self.dir.iterdir():
+        for f in self.dir.glob(f"{self.program}_*"):
             f.unlink()
+
+    def calls(self) -> list[str]:
+        """Argument strings of every invocation of this command so far."""
+        log = self.dir / "calls.log"
+        if not log.exists():
+            return []
+        prefix = f"{self.program} "
+        return [line[len(prefix):] for line in log.read_text().splitlines() if line.startswith(prefix)]
+
+
+def make_command_stubs(root: Path, programs: tuple[str, ...]) -> tuple[Path, Path]:
+    """Create stub executables for `programs`; return (bin dir, fixtures dir)."""
+    bin_dir, fixtures = root / "bin", root / "fixtures"
+    bin_dir.mkdir()
+    fixtures.mkdir()
+    for program in programs:
+        stub = bin_dir / program
+        stub.write_text(_CMD_STUB)
+        stub.chmod(0o755)
+    return bin_dir, fixtures
+
+
+def stubbed_env(env: dict, stubs: tuple[Path, Path], *, default_ok: bool = False) -> dict:
+    """Put the stubs first on PATH for an app subprocess's environment."""
+    bin_dir, fixtures = stubs
+    env["STUB_REAL_PATH"] = env.get("PATH", "")
+    env["STUB_FIXTURES"] = str(fixtures)
+    env["STUB_DEFAULT_OK"] = "1" if default_ok else "0"
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
+def start_app(port: int, env: dict) -> subprocess.Popen:
+    """Start an extra WireGUI instance on `port` with `env` and wait until it is healthy."""
+    import httpx
+
+    env = {**env, "WG_LOG_TO_FILE": "false", "WG_PORT": str(port), "WG_EXTERNAL_URL": f"http://localhost:{port}"}
+    env.pop("PYTEST_CURRENT_TEST", None)
+    env.pop("NICEGUI_SCREEN_TEST_PORT", None)
+    proc = subprocess.Popen(
+        ["uv", "run", "python", "-m", "wiregui.main"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    for _ in range(30):
+        try:
+            if httpx.get(f"http://localhost:{port}/api/health", timeout=1).status_code == 200:
+                return proc
+        except Exception:
+            pass
+        time.sleep(1)
+    proc.kill()
+    out = proc.stdout.read().decode() if proc.stdout else ""
+    pytest.fail(f"App on port {port} did not start in time. Output:\n{out}")
+
+
+def stop_app(proc: subprocess.Popen) -> None:
+    proc.terminate()
+    proc.wait(timeout=10)
 
 
 @pytest.fixture(scope="session")
 def nft_fixtures_dir(tmp_path_factory):
-    """Directory holding the nft stub and the responses tests stage for it."""
-    root = tmp_path_factory.mktemp("nft")
-    bin_dir = root / "bin"
-    fixtures = root / "fixtures"
-    bin_dir.mkdir()
-    fixtures.mkdir()
-    stub = bin_dir / "nft"
-    stub.write_text(_NFT_STUB)
-    stub.chmod(0o755)
-    return bin_dir, fixtures
+    """`nft` stub for the shared app: unstaged commands still reach the real nft."""
+    return make_command_stubs(tmp_path_factory.mktemp("nft"), ("nft",))
 
 
 @pytest.fixture
 def nft_stub(nft_fixtures_dir, app_server):
     """Per-test handle for staging nft responses; cleared before and after the test."""
-    stub = NftStub(nft_fixtures_dir[1])
+    stub = CommandStub(nft_fixtures_dir[1], "nft")
     stub.clear()
     yield stub
     stub.clear()
@@ -115,15 +170,9 @@ def nft_stub(nft_fixtures_dir, app_server):
 @pytest.fixture(scope="session")
 def app_server(nft_fixtures_dir):
     """Start WireGUI on TEST_APP_PORT for the entire test session."""
-    import shutil
-
     import httpx
 
-    env = os.environ.copy()
-    stub_bin, fixtures = nft_fixtures_dir
-    env["NFT_REAL"] = shutil.which("nft") or ""
-    env["NFT_FIXTURES"] = str(fixtures)
-    env["PATH"] = f"{stub_bin}{os.pathsep}{env.get('PATH', '')}"
+    env = stubbed_env(os.environ.copy(), nft_fixtures_dir)
     env["WG_LOG_TO_FILE"] = "false"
     env["WG_PORT"] = str(TEST_APP_PORT)
     env["WG_EXTERNAL_URL"] = TEST_APP_BASE
@@ -221,9 +270,9 @@ async def test_user(app_server):
 # ---------------------------------------------------------------------------
 
 
-async def login(page: Page, email: str = TEST_EMAIL, password: str = TEST_PASSWORD):
+async def login(page: Page, email: str = TEST_EMAIL, password: str = TEST_PASSWORD, base: str = TEST_APP_BASE):
     """Fill the login form and submit."""
-    await page.goto(f"{TEST_APP_BASE}/login")
+    await page.goto(f"{base}/login")
     await page.wait_for_load_state("networkidle")
     await page.locator("input[aria-label='Email']").fill(email)
     await page.locator("input[aria-label='Password']").fill(password)
