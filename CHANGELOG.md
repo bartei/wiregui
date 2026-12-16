@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v1.2.2-rc.1 (2026-12-16)
+
+### Bug Fixes
+
+- **deps**: Bump pyasn1 to 0.6.5, astro to 7.4.7 and css-what to 8.1.0
+  ([`5af5f6f`](https://github.com/bartei/wiregui/commit/5af5f6f86b2223f807442a590ba852b8706f542a))
+
+- **rules**: Keep nftables ruleset dialog responsive on large rulesets
+  ([`6956fa0`](https://github.com/bartei/wiregui/commit/6956fa01f53cf1dfea7593443920e80c751275e2))
+
+
 ## v1.2.1 (2026-10-29)
 
 
