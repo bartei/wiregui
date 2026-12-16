@@ -57,12 +57,73 @@ async def _cleanup_test_user():
 # ---------------------------------------------------------------------------
 
 
+_NFT_STUB = """#!/bin/sh
+# E2E stand-in for nft: serves canned output for commands a test has staged in
+# $NFT_FIXTURES (file name = arguments joined by '_'), otherwise defers to the real nft.
+key=$(printf '%s' "$*" | tr ' ' '_')
+if [ -f "$NFT_FIXTURES/$key.out" ]; then cat "$NFT_FIXTURES/$key.out"; exit 0; fi
+if [ -f "$NFT_FIXTURES/$key.err" ]; then cat "$NFT_FIXTURES/$key.err" >&2; exit 1; fi
+if [ -n "$NFT_REAL" ]; then exec "$NFT_REAL" "$@"; fi
+echo "nft: command not found" >&2
+exit 127
+"""
+
+
+class NftStub:
+    """Stage canned `nft` responses for the app under test (see _NFT_STUB)."""
+
+    def __init__(self, fixtures_dir):
+        self.dir = fixtures_dir
+
+    def _path(self, cmd: str, ext: str):
+        return self.dir / f"{cmd.replace(' ', '_')}.{ext}"
+
+    def set_output(self, cmd: str, output: str) -> None:
+        self._path(cmd, "out").write_text(output)
+
+    def set_error(self, cmd: str, message: str) -> None:
+        self._path(cmd, "err").write_text(message)
+
+    def clear(self) -> None:
+        for f in self.dir.iterdir():
+            f.unlink()
+
+
 @pytest.fixture(scope="session")
-def app_server():
+def nft_fixtures_dir(tmp_path_factory):
+    """Directory holding the nft stub and the responses tests stage for it."""
+    root = tmp_path_factory.mktemp("nft")
+    bin_dir = root / "bin"
+    fixtures = root / "fixtures"
+    bin_dir.mkdir()
+    fixtures.mkdir()
+    stub = bin_dir / "nft"
+    stub.write_text(_NFT_STUB)
+    stub.chmod(0o755)
+    return bin_dir, fixtures
+
+
+@pytest.fixture
+def nft_stub(nft_fixtures_dir, app_server):
+    """Per-test handle for staging nft responses; cleared before and after the test."""
+    stub = NftStub(nft_fixtures_dir[1])
+    stub.clear()
+    yield stub
+    stub.clear()
+
+
+@pytest.fixture(scope="session")
+def app_server(nft_fixtures_dir):
     """Start WireGUI on TEST_APP_PORT for the entire test session."""
+    import shutil
+
     import httpx
 
     env = os.environ.copy()
+    stub_bin, fixtures = nft_fixtures_dir
+    env["NFT_REAL"] = shutil.which("nft") or ""
+    env["NFT_FIXTURES"] = str(fixtures)
+    env["PATH"] = f"{stub_bin}{os.pathsep}{env.get('PATH', '')}"
     env["WG_LOG_TO_FILE"] = "false"
     env["WG_PORT"] = str(TEST_APP_PORT)
     env["WG_EXTERNAL_URL"] = TEST_APP_BASE

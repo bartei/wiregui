@@ -284,12 +284,40 @@ async def apply_lan_to_peers_policy(enabled: bool) -> None:
         logger.error("Failed to apply LAN-to-peers policy: {}", e)
 
 
-async def get_ruleset() -> str:
-    """Dump the current nftables ruleset for troubleshooting."""
+RULESET_DISPLAY_LIMIT = 256 * 1024  # bytes rendered in the UI; larger dumps hang the browser
+
+
+async def get_ruleset(full: bool = False) -> str:
+    """Dump nftables rules for troubleshooting.
+
+    By default only WireGUI's own table is listed: the full ruleset can be megabytes on hosts
+    with large blocklist sets. Pass ``full=True`` for ``nft list ruleset``.
+    """
+    cmd = "list ruleset" if full else f"list table inet {TABLE_NAME}"
     try:
-        return await _nft("list ruleset")
-    except RuntimeError:
-        return "nftables is not available.\n\nThis requires root/NET_ADMIN privileges (production container)."
+        return await _nft(cmd)
+    except RuntimeError as e:
+        logger.warning("Could not read nftables rules: {}", e)
+        return (
+            f"Could not run 'nft {cmd}'.\n\n"
+            "nftables is not available, the table does not exist yet, "
+            "or this process lacks root/NET_ADMIN privileges."
+        )
+
+
+def truncate_for_display(text: str, limit: int = RULESET_DISPLAY_LIMIT) -> tuple[str, bool]:
+    """Cut ``text`` to at most ``limit`` UTF-8 bytes on a line boundary.
+
+    Returns the (possibly shortened) text and whether it was truncated.
+    """
+    encoded = text.encode()
+    if len(encoded) <= limit:
+        return text, False
+    head = encoded[:limit].decode(errors="ignore")
+    cut = head.rfind("\n")
+    if cut > 0:
+        head = head[:cut]
+    return head, True
 
 
 async def _list_user_chains() -> set[str]:

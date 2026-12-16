@@ -18,7 +18,13 @@ from wiregui.services.events import (
     on_rule_updated,
     on_rules_reordered,
 )
-from wiregui.services.firewall import apply_lan_to_peers_policy, apply_peer_to_peer_policy, get_ruleset
+from wiregui.services.firewall import (
+    RULESET_DISPLAY_LIMIT,
+    apply_lan_to_peers_policy,
+    apply_peer_to_peer_policy,
+    get_ruleset,
+    truncate_for_display,
+)
 from wiregui.utils.ordering import assign_priorities
 from wiregui.utils.time import utcnow
 
@@ -307,15 +313,44 @@ async def rules_page():
 
     # --- Troubleshooting ---
     async def show_nft_rules():
-        ruleset = await get_ruleset()
+        state = {"ruleset": ""}
+
+        @ui.refreshable
+        def ruleset_view():
+            shown, truncated = truncate_for_display(state["ruleset"])
+            if truncated:
+                ui.label(
+                    f"Output is {len(state['ruleset'].encode()) // 1024} KB; showing the first "
+                    f"{RULESET_DISPLAY_LIMIT // 1024} KB. Download the file for the full listing."
+                ).classes("text-caption text-warning")
+            # Plain text, no syntax highlighting: highlighting large dumps freezes the browser.
+            ui.label(shown).classes(
+                "w-full font-mono text-xs whitespace-pre overflow-auto max-h-[60vh] q-pa-sm bg-grey-2 rounded-borders"
+            ).props("data-testid=ruleset-output")
+
+        async def load(full: bool):
+            state["ruleset"] = await get_ruleset(full=full)
+            ruleset_view.refresh()
+
+        def download():
+            name = "nft-ruleset.txt" if scope.value else "nft-wiregui-table.txt"
+            ui.download.content(state["ruleset"], name, "text/plain")
+
         with ui.dialog(value=True) as dlg:
             with ui.card().classes("w-[900px] max-w-[90vw]"):
                 ui.label("nftables Ruleset").classes("text-subtitle1 text-bold")
-                ui.label("Current system firewall rules for troubleshooting.").classes("text-caption text-grey")
+                ui.label("Firewall rules for troubleshooting.").classes("text-caption text-grey")
+                scope = ui.switch(
+                    "Show full system ruleset (may be very large)",
+                    value=False,
+                    on_change=lambda e: load(e.value),
+                )
                 ui.separator()
-                ui.code(ruleset, language="bash").classes("w-full")
+                ruleset_view()
                 with ui.row().classes("w-full justify-end q-mt-sm"):
+                    ui.button("Download", icon="download", on_click=download).props("flat")
                     ui.button("Close", on_click=dlg.close).props("flat")
+        await load(False)
 
     # --- Page content ---
     with ui.column().classes("w-full p-4"):

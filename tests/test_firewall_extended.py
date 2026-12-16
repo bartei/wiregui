@@ -14,6 +14,7 @@ from wiregui.services.firewall import (
     apply_peer_to_peer_policy,
     apply_lan_to_peers_policy,
     get_ruleset,
+    truncate_for_display,
 )
 
 
@@ -205,6 +206,40 @@ async def test_get_ruleset_returns_fallback_on_error(mock_nft):
     mock_nft.side_effect = RuntimeError("nft not found")
     result = await get_ruleset()
     assert "not available" in result
+
+
+@patch("wiregui.services.firewall._nft", new_callable=AsyncMock)
+async def test_get_ruleset_defaults_to_wiregui_table(mock_nft):
+    """By default only WireGUI's own table is listed, not the whole (possibly huge) ruleset."""
+    mock_nft.return_value = ""
+    await get_ruleset()
+    mock_nft.assert_awaited_once_with("list table inet wiregui")
+
+
+@patch("wiregui.services.firewall._nft", new_callable=AsyncMock)
+async def test_get_ruleset_full(mock_nft):
+    mock_nft.return_value = ""
+    await get_ruleset(full=True)
+    mock_nft.assert_awaited_once_with("list ruleset")
+
+
+def test_truncate_for_display_short_text_unchanged():
+    assert truncate_for_display("abc\ndef", limit=100) == ("abc\ndef", False)
+
+
+def test_truncate_for_display_cuts_on_line_boundary():
+    text = "\n".join(f"element {i}" for i in range(100_000))
+    shown, truncated = truncate_for_display(text, limit=1024)
+    assert truncated
+    assert len(shown.encode()) <= 1024
+    assert text.startswith(shown)
+    assert text[len(shown)] == "\n"
+
+
+def test_truncate_for_display_multibyte_safe():
+    shown, truncated = truncate_for_display("é" * 1000, limit=101)
+    assert truncated
+    assert len(shown.encode()) <= 101
 
 
 # ========== rebuild_all_rules — orphan cleanup ==========
