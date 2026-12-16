@@ -2,6 +2,24 @@
 
 <!-- version list -->
 
+## v1.3.0-rc.2 (2026-12-16)
+
+### Continuous Integration
+
+- Measure unit + e2e coverage and publish README badges
+  ([`b923064`](https://github.com/bartei/wiregui/commit/b9230643c4d06c416bc6d06d2e879edadfe10ca2))
+
+### Features
+
+- **oidc**: Bind users by a configurable claim
+  ([`202530d`](https://github.com/bartei/wiregui/commit/202530d7d86c334fd21b1bd101d775b4ad441c0e))
+
+### Testing
+
+- **e2e**: Cover diagnostics and interface address recovery
+  ([`0be7615`](https://github.com/bartei/wiregui/commit/0be761584683421fe3524df423dfb1b79ebbccd6))
+
+
 ## v1.3.0-rc.1 (2026-12-16)
 
 ### Features
