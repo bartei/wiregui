@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.3.0-rc.3 (2026-12-16)
+
+### Bug Fixes
+
+- **ci**: Pull python base image from ECR mirror
+  ([`7830a43`](https://github.com/bartei/wiregui/commit/7830a43b4e6d8f4b963d0b11d8a5b4157dfa8785))
+
+
 ## v1.3.0-rc.2 (2026-12-16)
 
 ### Continuous Integration
