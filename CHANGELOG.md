@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.3.0-rc.1 (2026-12-16)
+
+### Features
+
+- **diagnostics**: Show whether the server addresses are on the WG interface
+  ([`234c3ff`](https://github.com/bartei/wiregui/commit/234c3fff0208a24f076f53936c6648896a2b8978))
+
+
 ## v1.2.2-rc.1 (2026-12-16)
 
 ### Bug Fixes
