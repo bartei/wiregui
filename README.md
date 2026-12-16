@@ -1,5 +1,8 @@
 # WireGUI
 
+[![CI](https://github.com/bartei/wiregui/actions/workflows/release.yml/badge.svg?branch=main&event=push)](https://github.com/bartei/wiregui/actions/workflows/release.yml?query=branch%3Amain)
+[![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbartei%2Fwiregui%2Fbadges%2Fcoverage-main.json)](https://github.com/bartei/wiregui/actions/workflows/release.yml?query=branch%3Amain)
+
 A self-hosted WireGuard VPN management platform built with Python, NiceGUI, and PostgreSQL.
 
 WireGUI gives you a clean web interface for managing WireGuard peers, firewall rules, and user authentication -- without depending on any third-party cloud service. It's designed for teams and individuals who want full control over their VPN infrastructure.

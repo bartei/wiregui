@@ -1,5 +1,5 @@
 .PHONY: help install migrate dev dev-up dev-down dev-logs \
-       test test-unit test-e2e test-e2e-headed \
+       test test-unit test-e2e test-e2e-headed coverage \
        test-stack-up test-stack-seed test-stack-down test-stack-logs test-stack-verify \
        prod-build \
        clean
@@ -21,6 +21,7 @@ help:
 	@echo "    make test-unit        Run unit tests only"
 	@echo "    make test-e2e         Run e2e tests (headless)"
 	@echo "    make test-e2e-headed  Run e2e tests in headed mode (visible browser)"
+	@echo "    make coverage         Unit + e2e coverage, as reported by CI (HTML in htmlcov/)"
 	@echo ""
 	@echo "  Integration stack (containerized WireGUI + WG clients + VictoriaMetrics):"
 	@echo "    make test-stack-up    Seed DB, build, start everything"
@@ -68,6 +69,13 @@ test-e2e:
 
 test-e2e-headed:
 	uv run pytest tests/e2e/ --headed --slowmo 100 -v --tb=short
+
+coverage:
+	uv run coverage erase
+	uv run pytest tests/ --ignore=tests/e2e --ignore=tests/integration --tb=short --cov --cov-report=
+	uv run pytest tests/e2e/ --tb=short --cov --cov-append --cov-report=
+	uv run coverage report
+	uv run coverage html -q
 
 test: test-stack-up test-unit test-e2e
 

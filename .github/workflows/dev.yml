@@ -8,6 +8,8 @@ on:
 jobs:
   test:
     uses: ./.github/workflows/test.yml
+    permissions:
+      contents: write  # coverage-badge job pushes to the `badges` branch
 
   release:
     needs: test

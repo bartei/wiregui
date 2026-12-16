@@ -79,9 +79,56 @@ jobs:
         run: uv run playwright install --with-deps chromium
 
       - name: Run unit tests
-        run: uv run pytest tests/ --ignore=tests/e2e -v --tb=short
+        run: uv run pytest tests/ --ignore=tests/e2e -v --tb=short --cov --cov-report=
 
       - name: Run E2E tests
         run: |
           uv run alembic upgrade head
-          uv run pytest tests/e2e/ -v --tb=short
+          uv run pytest tests/e2e/ -v --tb=short --cov --cov-append --cov-report=
+
+      # Unit + e2e combined; e2e covers the app subprocesses (see [tool.coverage.run]).
+      - name: Coverage report
+        id: coverage
+        run: |
+          uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+          echo "percent=$(uv run coverage report --format=total)" >> "$GITHUB_OUTPUT"
+
+    outputs:
+      coverage: ${{ steps.coverage.outputs.percent }}
+
+  # Self-hosted coverage badge: a shields.io endpoint JSON per branch on the `badges` branch.
+  coverage-badge:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish coverage badge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          PERCENT: ${{ needs.test.outputs.coverage }}
+        run: |
+          set -eu
+          case "$PERCENT" in ''|*[!0-9]*) echo "No coverage figure ($PERCENT)"; exit 1;; esac
+          if   [ "$PERCENT" -ge 90 ]; then color=brightgreen
+          elif [ "$PERCENT" -ge 75 ]; then color=green
+          elif [ "$PERCENT" -ge 60 ]; then color=yellow
+          else color=red; fi
+          file="coverage-$(echo "$BRANCH" | tr '/' '-').json"
+
+          mkdir badges && cd badges
+          git init -q
+          git config user.name "GitHub Actions"
+          git config user.email "noreply@github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if git fetch -q --depth 1 origin badges; then git checkout -q -b badges FETCH_HEAD
+          else git checkout -q --orphan badges; fi
+
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$PERCENT" "$color" > "$file"
+          git add "$file"
+          if git diff --cached --quiet; then echo "Badge unchanged"; exit 0; fi
+          git commit -q -m "chore: ${BRANCH} coverage ${PERCENT}%"
+          git push -q origin badges

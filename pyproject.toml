@@ -58,6 +58,19 @@ testpaths = ["tests"]
 addopts = "--ignore=tests/e2e"
 main_file = "wiregui/main.py"
 
+[tool.coverage.run]
+source = ["wiregui"]
+# The e2e tests drive the app as a separate process; measure it too.
+parallel = true
+patch = ["subprocess"]
+sigterm = true
+# SQLAlchemy's asyncio layer switches greenlets; without this, lines after DB awaits go unrecorded.
+concurrency = ["thread", "greenlet"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
 # ---------------------------------------------------------------------------
 # Semantic Release
 # ---------------------------------------------------------------------------

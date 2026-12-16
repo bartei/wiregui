@@ -7,3 +7,5 @@ logs/
 .idea/
 .coverage
 docker/mock-clients/
+htmlcov/
+.coverage.*
